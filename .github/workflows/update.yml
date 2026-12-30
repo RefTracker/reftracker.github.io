@@ -1,1 +1,67 @@
+name: Update tracker
 
+on:
+  schedule:
+    - cron: "20 9-19 * * *"
+      timezone: "America/New_York"
+  push:
+    paths: ["ref_tracker.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: tracker
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Load saved games
+        uses: actions/cache/restore@v6
+        with:
+          path: ref_data
+          key: games-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: games-
+
+      - name: Get referees and build the page
+        run: |
+          python3 ref_tracker.py
+          mkdir site
+          cp ref_tracker.html site/index.html
+
+      - name: Save games
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: ref_data
+          key: games-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v5
+
+      - name: Keep the schedule from expiring
+        run: |
+          age=$(( ($(date +%s) - $(git log -1 --format=%ct)) / 86400 ))
+          if [ "$age" -ge 30 ]; then
+            date > last_check.txt
+            git config user.name "tracker"
+            git config user.email "tracker@users.noreply.github.com"
+            git add last_check.txt
+            git commit -m "Keep the schedule running"
+            git push
+          fi
